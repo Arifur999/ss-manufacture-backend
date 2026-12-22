@@ -1,24 +1,31 @@
-# Production stack for the furniture business app: postgres + backend (this
-# repo, built from ./Dockerfile) + nginx (reverse proxy + static frontend
-# server). Run this from a server where ss-manufacture-backend and ss-manufacture are cloned
-# as SIBLING folders - nginx serves ../ss-manufacture/dist directly, no separate
-# frontend container/build step needed since it's a plain static SPA.
+# Production stack for Furnify Manufacture: postgres + backend (this repo,
+# built from ./Dockerfile) + mfg-web (nginx: serves ../ss-manufacture/dist and
+# passes /api to the backend). ss-manufacture-backend and ss-manufacture must
+# be cloned as SIBLING folders (on the server: /srv/hatim_manufacture/...).
+#
+# THIS STACK SHARES A SERVER. It runs on the same VPS as Furnify and several
+# other sites, whose one public front door is Furnify's nginx container
+# (hatim_backend-nginx-1, holding ports 80/443 and every certificate). So:
+#   * nothing here publishes a port to the host;
+#   * only mfg-web joins the front door's network (PROXY_NETWORK), and under a
+#     name nobody else uses. The backend stays off it: there, the name
+#     "backend" already means Furnify's API;
+#   * the front door's vhost for our domain and its certificate are handled by
+#     deploy/shared-proxy/ (see the README there), never by editing Furnify's
+#     files - its deploy rewrites them.
 #
 # All secrets, including POSTGRES_USER/POSTGRES_PASSWORD/POSTGRES_DB below,
-# go in the .env file already in this folder (gitignored). Docker Compose
-# auto-loads it both for ${VAR} substitution here AND (via env_file below)
-# to inject the app's own runtime env vars into the backend container - one
-# file, two uses. Make sure DATABASE_URL in .env matches whatever you set
-# POSTGRES_USER/PASSWORD/DB to, with host "postgres" (the service name
-# below), not "localhost".
+# go in the .env file in this folder (gitignored). Docker Compose loads it both
+# for ${VAR} substitution here AND (via env_file below) as the backend's own
+# runtime env. DATABASE_URL in .env must use host "postgres", not "localhost".
 
-# Docker keeps container logs forever by default, and a crash loop writing to
-# stderr can quietly fill the disk until the whole site stops. Capping every
-# service at 3 x 10 MB bounds that.
 # Own compose project name, so this stack never shares containers or the
-# database volume with the original hatim_project stack on the same server.
+# database volume with Furnify's stack on the same server.
 name: hatim_manufacture
 
+# Docker keeps container logs forever by default, and a crash loop writing to
+# stderr can quietly fill the disk until every site on the box stops. Capping
+# every service at 3 x 10 MB bounds that.
 x-logging: &default-logging
   driver: json-file
   options:
@@ -36,31 +43,24 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-furniture_business}
     volumes:
       - postgres_data:/var/lib/postgresql/data
-    # Postgres ships with settings sized for a very small machine: 128 MB of
-    # cache and 4 MB of working memory, on a server with 7.8 GB sitting idle.
-    # Every list query was therefore reading from disk that the OS had already
-    # cached, and sorts spilled to temp files far sooner than they needed to.
-    #
-    #   shared_buffers        - Postgres's own cache. A quarter of RAM is the
-    #                           usual starting point.
-    #   effective_cache_size  - not an allocation; it tells the planner how
-    #                           much the OS is likely caching, which is what
-    #                           makes it choose an index over a table scan.
-    #   work_mem              - per sort/hash. Multiplied by concurrent
-    #                           operations, so kept well under the total.
-    #   random_page_cost      - 4 assumes spinning disks; this is an SSD, and
-    #                           leaving it high tells the planner to avoid the
-    #                           very indexes added for these queries.
+    # Sized for a NEW product on a SHARED 7.8 GB box that already runs four
+    # other databases - not for a box of its own. Raise these when the data
+    # grows, and only after checking `free -h` on the server.
+    #   shared_buffers        - Postgres's own cache.
+    #   effective_cache_size  - not an allocation; tells the planner how much
+    #                           the OS is likely caching.
+    #   work_mem              - per sort/hash, multiplied by concurrent ones.
+    #   random_page_cost      - the disk is an SSD.
     command:
       - postgres
       - -c
-      - shared_buffers=1GB
+      - shared_buffers=256MB
       - -c
-      - effective_cache_size=4GB
+      - effective_cache_size=1GB
       - -c
-      - work_mem=32MB
+      - work_mem=8MB
       - -c
-      - maintenance_work_mem=256MB
+      - maintenance_work_mem=64MB
       - -c
       - random_page_cost=1.1
       - -c
@@ -70,28 +70,15 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
-    # Ceilings, so one service cannot take the box down with it.
-    #
-    # There were none. With shared_buffers=1GB plus work_mem per concurrent sort
-    # here and an unbounded Node heap next door, one heavy report alongside a leak
-    # was an OOM-kill - and the kernel picks the biggest process, which is
-    # Postgres. A container that hits its own limit dies alone and restarts.
-    #
-    # deploy.resources.limits, the Compose Spec form, honoured by docker compose
-    # v2 outside swarm. The first attempt used the legacy top-level mem_limit and
-    # cpus keys and this compose version rejected the file outright: it failed to
-    # parse, so nothing was recreated and the deploy went red with the old
-    # containers still serving.
-    #
-    # 7.8 GB box: 3 GB Postgres, 1.5 GB backend, 256 MB nginx, leaving room for
-    # the OS and the page cache effective_cache_size is counting on.
+    # Ceilings, so this stack can never take its neighbours down with it: a
+    # container that hits its own limit dies alone and restarts.
     deploy:
       resources:
         limits:
-          memory: 3G
-          cpus: '2.0'
-    # Not published to the host on purpose - only the backend container
-    # (over the internal compose network) can reach it.
+          memory: 768M
+          cpus: '1.0'
+    # Not published to the host and not on the front door's network - only
+    # the backend (over this stack's own network) can reach it.
 
   backend:
     build: .
@@ -100,24 +87,23 @@ services:
     env_file:
       - .env
     # env_file OVERRIDES the image's own ENV, so `NODE_ENV=production` in the
-    # Dockerfile is silently lost whenever .env carries a different value - and
-    # config/env.ts falls back to "development" when it is absent entirely.
-    # Two things hang off that flag: auth cookies only get the Secure attribute
-    # in production (utils/cookie.ts), and the error handler only hides stack
-    # traces in production (globalErrorHandler.ts). `environment:` wins over
-    # env_file, so pinning it here settles both regardless of what .env says.
+    # Dockerfile is silently lost whenever .env carries a different value.
+    # Secure cookies and hidden stack traces both hang off it, so it is pinned.
     environment:
       NODE_ENV: production
     depends_on:
       postgres:
         condition: service_healthy
-    # Internal only - nginx is what the outside world talks to.
     expose:
       - "5000"
-    # Lets nginx wait for a backend that is actually answering rather than one
-    # that has merely started. node's own fetch is used so the image needs no
-    # curl/wget. start_period covers `prisma migrate deploy`, which runs before
-    # the server listens (see Dockerfile CMD).
+    # mfg-web reaches the backend by this name. Not "backend": mfg-web is also
+    # on the front door's network, where "backend" is Furnify's API.
+    networks:
+      default:
+        aliases:
+          - mfg-backend
+    # node's own fetch, so the image needs no curl/wget. start_period covers
+    # `prisma migrate deploy`, which runs before the server listens.
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5000/').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 10s
@@ -127,49 +113,58 @@ services:
     deploy:
       resources:
         limits:
-          memory: 1536M
-          cpus: '1.5'
+          memory: 768M
+          cpus: '1.0'
 
-  nginx:
-    # Minor pinned, not floating on the major: `nginx:alpine` meant a new major
-    # version could land on the reverse proxy during a routine rebuild.
+  mfg-web:
+    # Minor pinned, not floating on the major.
     image: nginx:1.29-alpine
     restart: unless-stopped
     logging: *default-logging
-    ports:
-      - "80:80"
-      - "443:443"
+    # No ports: the front door forwards our domain here over PROXY_NETWORK.
     volumes:
       - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
       - ../ss-manufacture/dist:/usr/share/nginx/html:ro
-      - certbot_www:/var/www/certbot:ro
-      - certbot_certs:/etc/letsencrypt:ro
-    # service_healthy, not a bare dependency: nginx starting while the backend
-    # is still migrating is what serves 502s during a deploy.
+    networks:
+      default: {}
+      proxy:
+        aliases:
+          - mfg-web
+    # service_healthy, not a bare dependency: serving while the backend is
+    # still migrating is what shows 502s during a deploy.
     depends_on:
       backend:
         condition: service_healthy
     deploy:
       resources:
         limits:
-          memory: 256M
+          memory: 128M
           cpus: '0.5'
 
-  # Not started by `docker compose up` (no other service depends on it) -
-  # only runs on demand, e.g.:
-  #   docker compose run --rm certbot certonly --webroot -w /var/www/certbot \
-  #     -d yourdomain.com -d www.yourdomain.com --email you@example.com --agree-tos
-  # Using the service name (not a guessed volume name) means this always
-  # shares the exact same certbot_www/certbot_certs volumes as nginx above,
-  # regardless of what Docker Compose ends up prefixing them with.
+  # On demand only (profile), for the certificate of our domain. It uses the
+  # front door's own certificate volumes, because that container is the one
+  # that serves them. deploy/shared-proxy/issue-cert.sh runs it.
   certbot:
     image: certbot/certbot
     profiles: ["certbot"]
     volumes:
-      - certbot_www:/var/www/certbot
-      - certbot_certs:/etc/letsencrypt
+      - proxy_certbot_www:/var/www/certbot
+      - proxy_certbot_certs:/etc/letsencrypt
+
+networks:
+  default: {}
+  # The front door's network. Created and owned by Furnify's stack: external,
+  # so nothing here can ever remove or recreate it.
+  proxy:
+    external: true
+    name: ${PROXY_NETWORK:-hatim_backend_default}
 
 volumes:
   postgres_data:
-  certbot_www:
-  certbot_certs:
+  # Furnify's certificate volumes - external, never created or deleted here.
+  proxy_certbot_www:
+    external: true
+    name: ${PROXY_CERTBOT_WWW:-hatim_backend_certbot_www}
+  proxy_certbot_certs:
+    external: true
+    name: ${PROXY_CERTBOT_CERTS:-hatim_backend_certbot_certs}

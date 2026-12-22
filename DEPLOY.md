@@ -1,5 +1,11 @@
 # Deploying to the Hostinger VPS
 
+> **This product shares Furnify's VPS (2026-12-22).** The public front door is
+> Furnify's nginx container, not ours: read `deploy/shared-proxy/README.md`
+> first. Where this guide talks about our nginx answering the domain, opening
+> ports 80/443 or getting certificates with `docker compose run certbot`, that
+> was written for a server of our own and does not apply as written.
+
 One VPS serves everything: nginx answers the domain, hands `/api/` to the
 backend container, and serves the built SPA for every other path. Postgres runs
 beside them on the same Docker network and is never exposed to the internet.

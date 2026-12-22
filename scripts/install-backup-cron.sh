@@ -28,7 +28,11 @@ backup_line="30 2 * * * PATH=$CRON_PATH; cd $APP_DIR && bash scripts/backup-db.s
 # `>>` bound only to `docker compose restart nginx`, so certbot's own output - the
 # part that says whether the certificate actually renewed - went to cron's mail
 # instead of the log the script tells you to read.
-renew_line="15 3 * * 1 PATH=$CRON_PATH; cd $APP_DIR && (docker compose run --rm certbot renew --quiet && docker compose restart nginx) >> $LOG_DIR/certbot.log 2>&1 $MARKER"
+# The certificate lives in the shared front door's volume (this server is
+# shared with Furnify - see deploy/shared-proxy/). Renew just ours, then a
+# graceful reload of the front door: never a restart, which would drop the
+# neighbours' connections. Furnify's own weekly renew covers it too.
+renew_line="45 3 * * 1 PATH=$CRON_PATH; cd $APP_DIR && D=\$(sed -n 's/^SITE_DOMAIN=//p' .env | tail -n 1) && (docker compose --profile certbot run --rm certbot renew --cert-name \"\$D\" --quiet && docker exec hatim_backend-nginx-1 nginx -t && docker exec hatim_backend-nginx-1 nginx -s reload) >> $LOG_DIR/certbot.log 2>&1 $MARKER"
 
 # Keep everything the user already had, drop only the lines this script owns,
 # then append the current versions.

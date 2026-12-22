@@ -1,0 +1,75 @@
+# Front-door block for __DOMAIN__ (Furnify Manufacture).
+# Installed into hatim_backend-nginx-1 by ensure-site.sh - do not edit there;
+# edit this template in ss-manufacture-backend and re-run install.sh.
+#
+# The front door only terminates HTTPS and forwards everything to our own
+# nginx (mfg-web, see ../../nginx.conf), which serves the website, passes /api
+# to the backend and sets the security headers. Kept that thin on purpose:
+# this file lives inside a container that serves several other sites.
+
+server {
+    listen 80;
+    server_name __DOMAIN__;
+
+    # Certbot's renewal check. Must stay ABOVE the redirect, or renewals fail
+    # silently in 90 days.
+    location /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+    }
+
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name __DOMAIN__;
+
+    ssl_certificate     /etc/letsencrypt/live/__DOMAIN__/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/__DOMAIN__/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;
+    ssl_prefer_server_ciphers off;
+    ssl_session_tickets off;
+
+    # Uploads (product images); our own nginx allows the same.
+    client_max_body_size 20m;
+
+    # The upstream is a variable, resolved per request through docker's DNS.
+    # A fixed `proxy_pass http://mfg-web` would be looked up when nginx loads,
+    # so whenever our stack is down `nginx -t` would FAIL for the whole front
+    # door - and every neighbour's next reload with it. This way our stack
+    # being down costs only our own site a 502.
+    resolver 127.0.0.11 valid=30s ipv6=off;
+    set $mfg_web_upstream http://mfg-web:80;
+
+    # Server-sent events (support chat): never buffered, open for long.
+    location /api/v1/support-tickets/stream {
+        proxy_pass $mfg_web_upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 1h;
+    }
+
+    location / {
+        proxy_pass $mfg_web_upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        # The visitor's address, set (never appended, so it cannot be forged
+        # from outside). Our nginx reads X-Real-IP; see ../../nginx.conf.
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_connect_timeout 10s;
+        proxy_read_timeout 120s;
+    }
+}

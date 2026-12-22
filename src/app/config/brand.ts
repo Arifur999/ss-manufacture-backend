@@ -12,7 +12,7 @@ export const PRODUCT_NAME = "Furnify";
 export const PRODUCT_TAGLINE = "Furniture Business Management";
 
 /** Where the app lives - used for links in outgoing email. */
-export const PRODUCT_URL = "https://furnify.softech.agency";
+export const PRODUCT_URL = "https://furnifymanufacture.softech.agency";
 
 /**
  * The support line to print when platform settings carry none. Kept in step

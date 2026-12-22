@@ -105,12 +105,18 @@ jobs:
              # the old inode, and checking after the recreate means a broken
              # config takes the site down first and fails the deploy second.
              # `run --rm --no-deps` starts a fresh container, so it picks up the
-             # new file, with the same cert volumes mounted that `nginx -t`
-             # needs to resolve ssl_certificate. set -e aborts here on failure,
-             # leaving the live nginx untouched.
-             docker compose run --rm --no-deps nginx nginx -t
-             docker compose up -d --force-recreate nginx
-             docker image prune -f
+             # new file. set -e aborts here on failure, leaving the live one
+             # untouched.
+             #
+             # This is OUR nginx (mfg-web), inside our own stack. The server is
+             # shared: the public front door is Furnify's nginx container, and
+             # nothing here may restart, recreate or edit it - our block there is
+             # kept by mfg-vhost.timer (deploy/shared-proxy/).
+             docker compose run --rm --no-deps mfg-web nginx -t
+             docker compose up -d --force-recreate --no-deps mfg-web
+             # Only images this stack built: the other projects on the box own
+             # theirs.
+             docker image prune -f --filter "label=com.docker.compose.project=hatim_manufacture"
              # The nightly backup and the weekly certificate renewal, installed
              # from the repo rather than left to somebody typing them in.
              #

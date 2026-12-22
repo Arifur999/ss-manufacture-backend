@@ -98,7 +98,7 @@ describe("buildTrialExtendedHtml", () => {
 
     it("links back to the app so there is a way in", () => {
         const html = buildTrialExtendedHtml(base);
-        assert.ok(html.includes("https://furnify.softech.agency"));
+        assert.ok(html.includes("https://furnifymanufacture.softech.agency"));
         assert.ok(html.includes("Open my workspace"));
     });
 });
