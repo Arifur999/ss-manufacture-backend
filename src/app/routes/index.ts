@@ -5,6 +5,7 @@ import { AccountTransferRoutes } from "../module/accountTransfer/accountTransfer
 import { AttendanceRoutes } from "../module/attendance/attendance.route.js";
 import { AuthRoutes } from "../module/auth/auth.route.js";
 import { BusinessSettingsRoutes } from "../module/businessSettings/businessSettings.route.js";
+import { CatalogRoutes } from "../module/catalog/catalog.route.js";
 import { CustomerRoutes } from "../module/customer/customer.route.js";
 import { DamageRoutes } from "../module/damage/damage.route.js";
 import { ManufactureRoutes } from "../module/manufacture/manufacture.route.js";
@@ -61,6 +62,7 @@ router.use("/suppliers", SupplierRoutes);
 router.use("/customers", CustomerRoutes);
 router.use("/damage", DamageRoutes);
 router.use("/manufacture", ManufactureRoutes);
+router.use("/catalog", CatalogRoutes);
 router.use("/products", ProductRoutes);
 router.use("/investments", InvestmentRoutes);
 router.use("/profit-withdrawals", ProfitWithdrawalRoutes);

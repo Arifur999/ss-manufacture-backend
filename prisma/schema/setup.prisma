@@ -13,6 +13,11 @@ model BusinessSettings {
   trade_license   String   @default("")
   logo_url        String   @default("")
   currency_symbol String   @default("৳")
+  /// The secret part of the shop's public product link (/shop/<token>), which
+  /// shows customers the products and selling prices and nothing else. Null
+  /// when the link is off; a new token replaces the old one, so a link that was
+  /// shared too widely can be killed.
+  catalog_token   String?  @unique
   created_at      DateTime @default(now())
   updated_at      DateTime @updatedAt
 

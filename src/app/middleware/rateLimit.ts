@@ -122,3 +122,14 @@ export const uploadLimiter = rateLimit({
         message: "Too many uploads. Please wait a few minutes and try again.",
     },
 });
+
+// The public product link (/catalog/public/:token): no sign-in, so it is
+// throttled. A customer browsing opens it once and searches in the page; sixty
+// loads a minute from one address is far above that and far below scraping
+// every shop's prices or guessing links.
+export const publicCatalogLimiter = rateLimit({
+    ...sharedOptions,
+    windowMs: 60 * 1000,
+    limit: 60,
+    message: { success: false, message: "Too many requests. Please wait a minute and try again." },
+});

@@ -36,6 +36,7 @@ const MODULES = path.resolve(import.meta.dirname, "../module");
  */
 const INTENTIONALLY_OPEN: Record<string, string> = {
     // ---- public, pre-auth -------------------------------------------------
+    "catalog GET /public/:token": "the shop's public product link: customers see products and selling prices with no sign-in; only for a live link (unguessable token, turned off or replaced by staff) of a shop with an active subscription, rate-limited, and shared/publicCatalog.ts drops every other field",
     "auth POST /login": "signing in",
     "auth POST /register": "creating an owner account",
     "auth POST /verify-otp": "confirming the emailed code",
