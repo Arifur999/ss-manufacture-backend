@@ -29,7 +29,7 @@
 
 set -euo pipefail
 
-APP_DIR="${APP_DIR:-/srv/hatim_manufacture/hatim_Backend}"
+APP_DIR="${APP_DIR:-/srv/hatim_manufacture/ss-manufacture-backend}"
 BACKUP_DIR="${BACKUP_DIR:-/srv/hatim_manufacture/backups}"
 KEEP_DAYS="${KEEP_DAYS:-14}"
 # Passphrase for encrypting the dump. Create it once with:

@@ -1,7 +1,7 @@
 # Production stack for the furniture business app: postgres + backend (this
 # repo, built from ./Dockerfile) + nginx (reverse proxy + static frontend
-# server). Run this from a server where hatim_Backend and Hatim are cloned
-# as SIBLING folders - nginx serves ../Hatim/dist directly, no separate
+# server). Run this from a server where ss-manufacture-backend and ss-manufacture are cloned
+# as SIBLING folders - nginx serves ../ss-manufacture/dist directly, no separate
 # frontend container/build step needed since it's a plain static SPA.
 #
 # All secrets, including POSTGRES_USER/POSTGRES_PASSWORD/POSTGRES_DB below,
@@ -141,7 +141,7 @@ services:
       - "443:443"
     volumes:
       - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
-      - ../Hatim/dist:/usr/share/nginx/html:ro
+      - ../ss-manufacture/dist:/usr/share/nginx/html:ro
       - certbot_www:/var/www/certbot:ro
       - certbot_certs:/etc/letsencrypt:ro
     # service_healthy, not a bare dependency: nginx starting while the backend

@@ -8,7 +8,7 @@ import { roundTaka } from "./money.js";
 // that, spread over the units; its price is that cost plus the owner's markup.
 //
 // Pure arithmetic so it can be tested in CI with no .env, and so the website
-// can show the same figures before saving: Hatim/src/lib/manufactureCost.ts is
+// can show the same figures before saving: ss-manufacture/src/lib/manufactureCost.ts is
 // a line-for-line copy. If you change one, change the other - the server's
 // figure is the one that is stored, and a screen that promised a different
 // number would be lying.

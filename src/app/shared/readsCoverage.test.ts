@@ -18,7 +18,7 @@ import { READS } from "./permissions.js";
 // gets made, so it is worth having even though CI will skip it.
 // ---------------------------------------------------------------------------
 
-const FRONTEND = path.resolve(import.meta.dirname, "../../../../Hatim/src");
+const FRONTEND = path.resolve(import.meta.dirname, "../../../../ss-manufacture/src");
 const available = existsSync(path.join(FRONTEND, "lib/permissions.ts"));
 
 /**

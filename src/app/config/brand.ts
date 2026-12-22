@@ -16,7 +16,7 @@ export const PRODUCT_URL = "https://furnify.softech.agency";
 
 /**
  * The support line to print when platform settings carry none. Kept in step
- * with the frontend's Hatim/src/lib/support.ts, and with the column default on
+ * with the frontend's ss-manufacture/src/lib/support.ts, and with the column default on
  * PlatformSetting.support_number.
  */
 export const SUPPORT_NUMBER_FALLBACK = "01719731884";

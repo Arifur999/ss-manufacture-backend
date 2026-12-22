@@ -13,7 +13,7 @@
 
 set -euo pipefail
 
-APP_DIR="${APP_DIR:-/srv/hatim_manufacture/hatim_Backend}"
+APP_DIR="${APP_DIR:-/srv/hatim_manufacture/ss-manufacture-backend}"
 LOG_DIR="${LOG_DIR:-/srv/hatim_manufacture/logs}"
 MARKER="# hatim_manufacture-managed-by:backup-cron"
 

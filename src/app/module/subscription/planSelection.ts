@@ -40,10 +40,9 @@ const DAY = 24 * 60 * 60 * 1000;
  * How long the free trial runs.
  *
  * One constant, imported by auth.service for the window a registration opens
- * with, so the two can never promise different lengths. The plan cards in both
- * front ends quote this number in words - Hatim/src/lib/planFeatures.ts and
- * hatim_mobile/src/app/start-trial.tsx - so changing it here means changing it
- * there in the same breath.
+ * with, so the two can never promise different lengths. The website's plan
+ * cards quote this number in words - ss-manufacture/src/lib/planFeatures.ts -
+ * so changing it here means changing it there in the same breath.
  */
 export const TRIAL_DAYS = 14;
 

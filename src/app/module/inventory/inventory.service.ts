@@ -353,7 +353,7 @@ const getAllInventory = async (user: IRequestUser) => {
  * business seeing what the shop pays its suppliers either. So the quantity
  * alone is published here, under the stock permissions every role holds.
  *
- * The arithmetic is the website's pendingLines() (Hatim/src/lib/
+ * The arithmetic is the website's pendingLines() (ss-manufacture/src/lib/
  * pendingProducts.ts): ordered less received, never negative, and nothing
  * from a deleted order. Edit one without the other and the New Sale picker
  * and the Pending Products page disagree about the same goods.

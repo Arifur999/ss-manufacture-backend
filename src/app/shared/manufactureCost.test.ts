@@ -9,7 +9,7 @@ import {
     wholeQty,
 } from "./manufactureCost.js";
 
-// The same cases are in Hatim/src/lib/manufactureCost.test.ts. The website
+// The same cases are in ss-manufacture/src/lib/manufactureCost.test.ts. The website
 // previews these figures and the server stores them; they must agree.
 
 const khat = {

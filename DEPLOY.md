@@ -27,7 +27,7 @@ Create the user GitHub will log in as:
 ```bash
 adduser --disabled-password --gecos "" deploy
 usermod -aG docker deploy          # run docker without sudo
-mkdir -p /srv/hatim && chown deploy:deploy /srv/hatim
+mkdir -p /srv/hatim_manufacture && chown deploy:deploy /srv/hatim_manufacture
 ```
 
 Firewall — SSH and web only:
@@ -40,21 +40,21 @@ ufw allow OpenSSH && ufw allow 80 && ufw allow 443 && ufw --force enable
 
 ## 2. Clone both repos as siblings
 
-The compose file mounts `../Hatim/dist`, so these folder names matter:
+The compose file mounts `../ss-manufacture/dist`, so these folder names matter:
 
 ```bash
 su - deploy
 cd /srv/hatim_manufacture
-git clone https://github.com/Arifur999/ss-manufacture-backend.git hatim_Backend
-git clone https://github.com/Arifur999/ss-manufacture.git Hatim
-mkdir -p Hatim/dist        # CI fills this on the first frontend deploy
+git clone https://github.com/Arifur999/ss-manufacture-backend.git ss-manufacture-backend
+git clone https://github.com/Arifur999/ss-manufacture.git ss-manufacture
+mkdir -p ss-manufacture/dist        # CI fills this on the first frontend deploy
 ```
 
 ---
 
 ## 3. Write the backend `.env`
 
-`/srv/hatim/hatim_Backend/.env` — never committed:
+`/srv/hatim_manufacture/ss-manufacture-backend/.env` — never committed:
 
 ```bash
 POSTGRES_USER=hatim
@@ -114,7 +114,7 @@ docker compose exec db psql -U postgres -d furniture_business -c \
 ## 4. First start
 
 ```bash
-cd /srv/hatim/hatim_Backend
+cd /srv/hatim_manufacture/ss-manufacture-backend
 docker compose up -d --build
 docker compose logs -f backend      # Ctrl-C once the server has started
 ```
@@ -161,7 +161,7 @@ Wait until `dig +short cosmeticdentalbranding.com` returns the VPS IP.
 certificate before bringing nginx up with this config:
 
 ```bash
-cd /srv/hatim/hatim_Backend
+cd /srv/hatim_manufacture/ss-manufacture-backend
 docker compose run --rm -p 80:80 certbot certonly --standalone \
   -d cosmeticdentalbranding.com -d www.cosmeticdentalbranding.com \
   --email hatimsasseee@gmail.com --agree-tos --no-eff-email
@@ -178,7 +178,7 @@ Certificates last 90 days. Renewal is already scheduled in the `deploy` user's
 crontab (`crontab -l` to see it):
 
 ```
-0 3 * * 1 cd /srv/hatim/hatim_Backend && docker compose run --rm certbot renew --quiet && docker compose restart nginx
+0 3 * * 1 cd /srv/hatim_manufacture/ss-manufacture-backend && docker compose run --rm certbot renew --quiet && docker compose restart nginx
 ```
 
 ---
@@ -203,17 +203,17 @@ Add these to **both** repos (Settings → Secrets and variables → Actions):
 | `VPS_USER`            | `deploy`                                        |
 | `VPS_SSH_KEY`         | the whole private key, `-----BEGIN` to `-----END` |
 | `VPS_SSH_KNOWN_HOSTS` | the `ssh-keyscan` output                        |
-| `VPS_APP_DIR`         | `/srv/hatim`                                    |
+| `VPS_APP_DIR`         | `/srv/hatim_manufacture`                                    |
 | `VPS_SSH_PORT`        | only if SSH is not on port 22                   |
 
 The same five secrets go in both repos. Each workflow ends by fetching
 `https://cosmeticdentalbranding.com` the way a customer would, so a green deploy
 means DNS, the certificate, nginx and the container are all actually working.
 
-Everything under `/srv/hatim` must stay owned by `deploy` — that is the user CI
+Everything under `/srv/hatim_manufacture` must stay owned by `deploy` — that is the user CI
 logs in as. Running `git` or a build there as root leaves root-owned files
 behind and the next deploy fails on permissions; `chown -R deploy:deploy
-/srv/hatim` puts it right.
+/srv/hatim_manufacture` puts it right.
 
 From then on every push to `main` type-checks, lints and builds; only if that
 passes does GitHub update the server — the backend rebuilds its image and runs
@@ -225,7 +225,7 @@ by checking the live site actually answers.
 ## Everyday commands
 
 ```bash
-cd /srv/hatim/hatim_Backend
+cd /srv/hatim_manufacture/ss-manufacture-backend
 docker compose ps                  # what is running
 docker compose logs -f backend     # follow API logs
 docker compose restart backend     # restart just the API
@@ -240,7 +240,7 @@ Postgres is not published to the host, so the script has to run on the compose
 network. Build the Dockerfile's `build` stage, which has all three:
 
 ```bash
-cd /srv/hatim/hatim_Backend
+cd /srv/hatim_manufacture/ss-manufacture-backend
 git pull
 
 # The network the stack is actually on, read from the running backend.
@@ -307,24 +307,24 @@ the loan row already moved the money.
 
 ## Backups
 
-`scripts/backup-db.sh` dumps the database to `/srv/hatim/backups` and deletes
+`scripts/backup-db.sh` dumps the database to `/srv/hatim_manufacture/backups` and deletes
 dumps older than 14 days. It runs nightly from the deploy user's crontab:
 
 ```
-30 2 * * * /srv/hatim/hatim_Backend/scripts/backup-db.sh >> /srv/hatim/backups/backup.log 2>&1
+30 2 * * * /srv/hatim_manufacture/ss-manufacture-backend/scripts/backup-db.sh >> /srv/hatim_manufacture/backups/backup.log 2>&1
 ```
 
-Check it is working — `tail /srv/hatim/backups/backup.log` and `ls -lh
-/srv/hatim/backups`. A dump that comes back empty is deleted rather than kept,
+Check it is working — `tail /srv/hatim_manufacture/backups/backup.log` and `ls -lh
+/srv/hatim_manufacture/backups`. A dump that comes back empty is deleted rather than kept,
 so a file existing means it has content.
 
 To restore:
 
 ```bash
-cd /srv/hatim/hatim_Backend
+cd /srv/hatim_manufacture/ss-manufacture-backend
 set -a; . ./.env; set +a
 docker compose exec -T postgres pg_restore -U "$POSTGRES_USER" \
-  -d "$POSTGRES_DB" --clean --if-exists < /srv/hatim/backups/db-YYYY-MM-DD-HHMM.dump
+  -d "$POSTGRES_DB" --clean --if-exists < /srv/hatim_manufacture/backups/db-YYYY-MM-DD-HHMM.dump
 ```
 
 These dumps sit on the same disk as the database. That covers a bad deploy or a

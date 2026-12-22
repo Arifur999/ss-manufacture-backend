@@ -18,7 +18,7 @@ import { escapeHtml } from "./escapeHtml.js";
 // engine, which drops <style> blocks, flexbox and grid.
 // ---------------------------------------------------------------------------
 
-// The app's palette, from Hatim/tailwind.config.js.
+// The app's palette, from ss-manufacture/tailwind.config.js.
 const INK = "#0F1117";
 const INK_SOFT = "#1F2430";
 const GREEN = "#16A34A";

@@ -15,7 +15,7 @@ import { escapeHtml } from "./escapeHtml.js";
 // flexbox and grid. Nested tables are the one layout every client agrees on.
 // ---------------------------------------------------------------------------
 
-// The app's palette, from Hatim/tailwind.config.js. Hex values rather than
+// The app's palette, from ss-manufacture/tailwind.config.js. Hex values rather than
 // class names, because an email has no stylesheet to look them up in.
 const INK = "#0F1117";        // navy-900 - the dark frame
 const INK_SOFT = "#1F2430";   // one step up from INK, for the card's inner band
