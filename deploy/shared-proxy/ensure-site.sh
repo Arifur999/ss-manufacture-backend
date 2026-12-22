@@ -43,6 +43,11 @@ die()  { printf ' FAIL  %s\n' "$1" >&2; exit 1; }
 
 [ "$(id -u)" -eq 0 ] || die "run as root"
 
+# One run at a time: the timer and a run by hand must never both copy and
+# reload. A run that finds the lock taken just leaves it to the other.
+exec 9>/run/mfg-vhost.lock
+flock -n 9 || { info "another run is in progress"; exit 0; }
+
 # SITE_DOMAIN from our .env - read, never sourced.
 DOMAIN=$(sed -n 's/^SITE_DOMAIN=//p' "$APP_ENV" 2>/dev/null | tail -n 1 | tr -d "\"' \r")
 [ -n "$DOMAIN" ] || die "SITE_DOMAIN is not set in $APP_ENV"
