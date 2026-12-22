@@ -6,6 +6,19 @@ import { prisma } from "../../lib/prisma.js";
 import { planBatchDraw } from "../../shared/batchDraw.js";
 import { escapeLikeTerm, dateRangeWhere, pageSlice, type ListOptions } from "../../shared/listQuery.js";
 import { manufactureTotals, profitPctFromPrice } from "../../shared/manufactureCost.js";
+import {
+    addDays,
+    dhakaToday,
+    fillMonths,
+    lastMonths,
+    LOW_COVER_DAYS,
+    monthAfter,
+    parseDayRange,
+    runningLow,
+    USAGE_WINDOW_DAYS,
+    type DayRange,
+    type MaterialStock,
+} from "../../shared/manufactureDashboard.js";
 import { actualDp, roundTaka } from "../../shared/money.js";
 import { adjustInventoryLevel, drawStockFifo, returnStockBatch } from "../inventory/fifo.helpers.js";
 import { ICreateManufacturePayload, IPreviewManufacturePayload } from "./manufacture.validation.js";
@@ -19,22 +32,52 @@ const entryInclude = {
 
 const FIFO_ORDER = [{ received_date: "asc" as const }, { created_at: "asc" as const }];
 
+// A build and an undo each read stock, then change it. Postgres's default
+// isolation does not stop two of them reading the same "20 cft left" and both
+// spending it, so every build and undo in a workspace takes this lock first
+// and they run one after another. Builds are a few a day; waiting a moment
+// behind another one costs nothing, a negative stock of wood does.
+const TX_OPTIONS = { timeout: 60_000, maxWait: 15_000 };
+
+const lockWorkspaceBuilds = (tx: Tx, ownerId: string) =>
+    tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`manufacture:${ownerId}`}))`;
+
+/**
+ * Lock the stock rows a build is about to spend, in a fixed order.
+ *
+ * The workspace lock already keeps builds apart; this also makes a purchase,
+ * sale or adjustment touching the same materials wait until the build is
+ * done, so the stock the build checked is the stock it spends.
+ */
+const lockStockRows = (tx: Tx, ownerId: string, productIds: string[]) => {
+    const sorted = [...new Set(productIds)].sort();
+    return tx.$queryRaw`SELECT id FROM inventory WHERE owner_id = ${ownerId} AND product_id IN (${Prisma.join(sorted)}) ORDER BY product_id FOR UPDATE`;
+};
+
+// profit_pct is Decimal(7,2). A typed price far above the cost - almost always
+// a slip of the keyboard - would overflow it and fail with a database error.
+const MAX_PROFIT_PCT = 99_999;
+
 /**
  * The next build number: MFG-0001, MFG-0002...
  *
  * Counted rather than timestamped (Damage uses DMG-<ms>) because a builder
- * reads these off a slip on the workshop floor. The collision loop is the same
- * as Damage's, for two saves landing at once.
+ * reads these off a slip on the workshop floor. It follows the highest number
+ * used so far, not the count of builds: undone builds leave gaps, and counting
+ * would keep landing on numbers that are still taken. The workspace lock means
+ * two saves cannot pick the same number.
  */
 const resolveDocNo = async (tx: Tx, ownerId: string, requested?: string) => {
     const typed = (requested || "").trim();
-    const count = await tx.manufactureEntry.count({ where: { owner_id: ownerId } });
+    const [{ highest }] = await tx.$queryRaw<{ highest: number }[]>`
+        SELECT COALESCE(MAX(CAST(substring(doc_no FROM '^MFG-([0-9]{1,9})$') AS INTEGER)), 0)::int AS highest
+        FROM manufacture_entries WHERE owner_id = ${ownerId}`;
     for (let attempt = 0; attempt < 20; attempt++) {
         // A typed number gets -1, -2 on a clash; a generated one moves on to
-        // the next number, since an undone build leaves a gap in the count.
+        // the next number.
         const candidate = typed
             ? (attempt === 0 ? typed : `${typed}-${attempt}`)
-            : `MFG-${String(count + 1 + attempt).padStart(4, "0")}`;
+            : `MFG-${String(Number(highest) + 1 + attempt).padStart(4, "0")}`;
         const clash = await tx.manufactureEntry.findFirst({
             where: { owner_id: ownerId, doc_no: candidate },
             select: { id: true },
@@ -180,8 +223,11 @@ const createManufacture = async (payload: ICreateManufacturePayload, user: IRequ
     if (Number.isNaN(date.getTime())) throw new AppError(status.BAD_REQUEST, "Invalid date");
 
     return prisma.$transaction(async (tx) => {
-        // Checked inside the transaction, against the same rows it is about to
-        // change, so two builds saved together cannot both spend the last plank.
+        // Checked inside the transaction, after taking the locks, against the
+        // same rows it is about to change - so two builds saved together (two
+        // managers, or a double-click) cannot both spend the last plank.
+        await lockWorkspaceBuilds(tx, user.ownerId);
+        await lockStockRows(tx, user.ownerId, ids);
         const stock = await stockOf(tx, ids, user.ownerId);
         const short = payload.materials
             .map((material) => ({
@@ -304,6 +350,12 @@ const createManufacture = async (payload: ICreateManufacturePayload, user: IRequ
         const typedPrice = roundTaka(payload.selling_price);
         const sellingPrice = typedPrice > 0 ? typedPrice : totals.sellingPrice;
         const profitPct = typedPrice > 0 ? profitPctFromPrice(totals.unitCost, typedPrice) : totals.profitPct;
+        if (Math.abs(profitPct) > MAX_PROFIT_PCT) {
+            throw new AppError(
+                status.BAD_REQUEST,
+                `A selling price of Tk ${sellingPrice} is more than 1,000 times the cost per unit (Tk ${totals.unitCost}) - please check it`
+            );
+        }
 
         const batch = await returnStockBatch(
             tx,
@@ -355,7 +407,7 @@ const createManufacture = async (payload: ICreateManufacturePayload, user: IRequ
             },
             include: entryInclude,
         });
-    });
+    }, TX_OPTIONS);
 };
 
 const searchWhere = (options: ListOptions): Prisma.ManufactureEntryWhereInput =>
@@ -444,20 +496,32 @@ const getLastRecipe = async (productId: string, user: IRequestUser) => {
 const deleteManufacture = async (id: string, user: IRequestUser) => {
     const entry = await prisma.manufactureEntry.findFirst({
         where: { id, owner_id: user.ownerId },
-        include: { ...entryInclude, inventory_batch: true },
+        include: entryInclude,
     });
     if (!entry) throw new AppError(status.NOT_FOUND, "Build not found");
 
-    const batch = entry.inventory_batch;
-    if (batch && batch.remaining_qty < batch.received_qty) {
-        const used = batch.received_qty - batch.remaining_qty;
-        throw new AppError(
-            status.CONFLICT,
-            `${used} of the ${batch.received_qty} made by ${entry.doc_no} have already been sold or used, so this build can no longer be undone`
-        );
-    }
-
     return prisma.$transaction(async (tx) => {
+        await lockWorkspaceBuilds(tx, user.ownerId);
+        // The finished goods' batch is read again here, locked, rather than
+        // trusted from the read above: a sale saved in between would otherwise
+        // pass the check, then lose its batch, and the stock would go negative.
+        // Locked, a sale that arrives now waits for this undo and then finds
+        // the batch gone instead of selling goods that no longer exist.
+        const [batch] = entry.inventory_batch_id
+            ? await tx.$queryRaw<{ id: string; received_qty: number; remaining_qty: number }[]>`
+                SELECT id, received_qty, remaining_qty FROM inventory_batches
+                WHERE id = ${entry.inventory_batch_id} AND owner_id = ${user.ownerId} FOR UPDATE`
+            : [];
+        const stillThere = await tx.manufactureEntry.findFirst({ where: { id, owner_id: user.ownerId }, select: { id: true } });
+        if (!stillThere) throw new AppError(status.NOT_FOUND, "Build not found - it may already have been undone");
+        if (batch && batch.remaining_qty < batch.received_qty) {
+            const used = batch.received_qty - batch.remaining_qty;
+            throw new AppError(
+                status.CONFLICT,
+                `${used} of the ${batch.received_qty} made by ${entry.doc_no} have already been sold or used, so this build can no longer be undone`
+            );
+        }
+
         for (const material of entry.materials) {
             for (const layer of material.cost_layers) {
                 if (!layer.inventory_batch_id || layer.qty <= 0) continue;
@@ -501,10 +565,190 @@ const deleteManufacture = async (id: string, user: IRequestUser) => {
         // Materials, their layers and the charges cascade.
         await tx.manufactureEntry.delete({ where: { id } });
         return { id };
-    });
+    }, TX_OPTIONS);
+};
+
+const num = (value: unknown) => Number(value ?? 0);
+
+/** `AND e.date >= .. AND e.date <= ..` for whichever ends the range has. */
+const entryDateSql = (range: DayRange) => {
+    const parts: Prisma.Sql[] = [];
+    if (range.from) parts.push(Prisma.sql`AND e.date >= ${range.from}::date`);
+    if (range.to) parts.push(Prisma.sql`AND e.date <= ${range.to}::date`);
+    return parts.length ? Prisma.join(parts, " ") : Prisma.empty;
+};
+
+/** Months in the dashboard's cost chart, this one included. */
+const TREND_MONTHS = 6;
+const TOP_ROWS = 5;
+
+/**
+ * Everything the Manufacture Dashboard shows, for builds dated in the range.
+ *
+ * The stock figures - built goods still in hand, raw material on the shelf,
+ * what is running low - are as of now whatever the range, and the cost chart
+ * is always the last six months: those answer "where do I stand", the range
+ * answers "what did I make".
+ */
+const getManufactureSummary = async (user: IRequestUser, query: { from?: unknown; to?: unknown }) => {
+    const range = parseDayRange(query.from, query.to);
+    if ("error" in range) throw new AppError(status.BAD_REQUEST, range.error);
+
+    const ownerId = user.ownerId;
+    const inRange = entryDateSql(range);
+    const today = dhakaToday();
+    const usageFrom = addDays(today, -(USAGE_WINDOW_DAYS - 1));
+    const months = lastMonths(today, TREND_MONTHS);
+
+    const [totalsRows, builtRows, materialRows, monthRows, topProducts, topMaterials, recent] = await Promise.all([
+        prisma.$queryRaw<Record<string, unknown>[]>`
+            SELECT COUNT(*)::int AS builds,
+                   COALESCE(SUM(e.output_qty), 0)::bigint AS units,
+                   COALESCE(SUM(e.material_cost), 0) AS material_cost,
+                   COALESCE(SUM(e.extra_cost), 0) AS extra_cost,
+                   COALESCE(SUM(e.total_cost), 0) AS total_cost,
+                   COALESCE(SUM(e.selling_price * e.output_qty), 0) AS sales_value,
+                   COALESCE(SUM(GREATEST(b.received_qty - b.remaining_qty, 0)), 0)::bigint AS units_out
+            FROM manufacture_entries e
+            LEFT JOIN inventory_batches b ON b.id = e.inventory_batch_id AND b.owner_id = e.owner_id
+            WHERE e.owner_id = ${ownerId} ${inRange}`,
+        prisma.$queryRaw<Record<string, unknown>[]>`
+            SELECT COALESCE(SUM(b.remaining_qty), 0)::bigint AS units,
+                   COALESCE(SUM(b.remaining_qty * b.dp_price), 0) AS value
+            FROM inventory_batches b
+            JOIN products p ON p.id = b.product_id
+            WHERE b.owner_id = ${ownerId} AND b.source_type = 'manufacture'
+              AND b.remaining_qty > 0 AND p.deleted_at IS NULL`,
+        prisma.$queryRaw<Record<string, unknown>[]>`
+            SELECT p.id AS product_id, p.product_code, p.name AS product_name, COALESCE(p.unit, '') AS unit,
+                   COALESCE(i.available_qty, 0)::int AS available_qty,
+                   COALESCE(v.value, 0) AS stock_value,
+                   COALESCE(u.used_qty, 0)::bigint AS used_qty
+            FROM products p
+            LEFT JOIN inventory i ON i.product_id = p.id AND i.owner_id = p.owner_id
+            LEFT JOIN (
+                SELECT product_id, SUM(remaining_qty * dp_price) AS value
+                FROM inventory_batches
+                WHERE owner_id = ${ownerId} AND remaining_qty > 0
+                GROUP BY product_id
+            ) v ON v.product_id = p.id
+            LEFT JOIN (
+                SELECT m.product_id, SUM(m.qty) AS used_qty
+                FROM manufacture_materials m
+                JOIN manufacture_entries e ON e.id = m.entry_id
+                WHERE m.owner_id = ${ownerId} AND e.owner_id = ${ownerId} AND e.date >= ${usageFrom}::date
+                GROUP BY m.product_id
+            ) u ON u.product_id = p.id
+            WHERE p.owner_id = ${ownerId} AND p.item_type = 'raw_material' AND p.deleted_at IS NULL`,
+        prisma.$queryRaw<Record<string, unknown>[]>`
+            SELECT to_char(e.date, 'YYYY-MM') AS month,
+                   COUNT(*)::int AS builds,
+                   COALESCE(SUM(e.output_qty), 0)::bigint AS units,
+                   COALESCE(SUM(e.material_cost), 0) AS material_cost,
+                   COALESCE(SUM(e.extra_cost), 0) AS extra_cost
+            FROM manufacture_entries e
+            WHERE e.owner_id = ${ownerId}
+              AND e.date >= ${`${months[0]}-01`}::date AND e.date < ${monthAfter(months[months.length - 1])}::date
+            GROUP BY 1`,
+        prisma.$queryRaw<Record<string, unknown>[]>`
+            SELECT e.product_id,
+                   (array_agg(e.product_name ORDER BY e.created_at DESC))[1] AS product_name,
+                   (array_agg(e.product_code ORDER BY e.created_at DESC))[1] AS product_code,
+                   COUNT(*)::int AS builds,
+                   SUM(e.output_qty)::bigint AS units,
+                   SUM(e.total_cost) AS total_cost
+            FROM manufacture_entries e
+            WHERE e.owner_id = ${ownerId} ${inRange}
+            GROUP BY e.product_id
+            ORDER BY units DESC, total_cost DESC
+            LIMIT ${TOP_ROWS}`,
+        prisma.$queryRaw<Record<string, unknown>[]>`
+            SELECT m.product_id,
+                   (array_agg(m.product_name ORDER BY m.created_at DESC))[1] AS product_name,
+                   (array_agg(m.unit ORDER BY m.created_at DESC))[1] AS unit,
+                   SUM(m.qty)::bigint AS qty,
+                   SUM(m.total_cost) AS total_cost
+            FROM manufacture_materials m
+            JOIN manufacture_entries e ON e.id = m.entry_id
+            WHERE m.owner_id = ${ownerId} AND e.owner_id = ${ownerId} ${inRange}
+            GROUP BY m.product_id
+            ORDER BY total_cost DESC, qty DESC
+            LIMIT ${TOP_ROWS}`,
+        prisma.manufactureEntry.findMany({
+            where: { owner_id: ownerId },
+            orderBy: [{ date: "desc" }, { created_at: "desc" }],
+            take: TOP_ROWS,
+            select: { id: true, doc_no: true, date: true, product_name: true, output_qty: true, total_cost: true, unit_cost: true },
+        }),
+    ]);
+
+    const totals = totalsRows[0] ?? {};
+    const built = builtRows[0] ?? {};
+    const materials: MaterialStock[] = materialRows.map((row) => ({
+        product_id: String(row.product_id),
+        product_code: String(row.product_code ?? ""),
+        product_name: String(row.product_name ?? ""),
+        unit: String(row.unit ?? ""),
+        available_qty: num(row.available_qty),
+        used_qty: num(row.used_qty),
+    }));
+    const low = runningLow(materials);
+
+    return {
+        range,
+        totals: {
+            builds: num(totals.builds),
+            units: num(totals.units),
+            material_cost: num(totals.material_cost),
+            extra_cost: num(totals.extra_cost),
+            total_cost: num(totals.total_cost),
+            /** What the period's builds are worth at the selling price each was given. */
+            sales_value: num(totals.sales_value),
+            /** Of the units made in the period, how many have since been sold or used. */
+            units_out: num(totals.units_out),
+        },
+        built_stock: { units: num(built.units), value: num(built.value) },
+        materials: {
+            count: materials.length,
+            stock_value: materialRows.reduce((sum, row) => sum + num(row.stock_value), 0),
+            out_of_stock: materials.filter((material) => material.available_qty <= 0).length,
+            running_low_total: low.length,
+            running_low: low.slice(0, 8),
+            usage_window_days: USAGE_WINDOW_DAYS,
+            low_cover_days: LOW_COVER_DAYS,
+        },
+        monthly: fillMonths(months, monthRows.map((row) => ({
+            month: String(row.month),
+            builds: num(row.builds),
+            units: num(row.units),
+            material_cost: num(row.material_cost),
+            extra_cost: num(row.extra_cost),
+        }))),
+        top_products: topProducts.map((row) => ({
+            product_id: String(row.product_id),
+            product_name: String(row.product_name ?? ""),
+            product_code: String(row.product_code ?? ""),
+            builds: num(row.builds),
+            units: num(row.units),
+            total_cost: num(row.total_cost),
+        })),
+        top_materials: topMaterials.map((row) => ({
+            product_id: String(row.product_id),
+            product_name: String(row.product_name ?? ""),
+            unit: String(row.unit ?? ""),
+            qty: num(row.qty),
+            total_cost: num(row.total_cost),
+        })),
+        recent: recent.map((entry) => ({
+            ...entry,
+            total_cost: num(entry.total_cost),
+            unit_cost: num(entry.unit_cost),
+        })),
+    };
 };
 
 export const ManufactureService = {
+    getManufactureSummary,
     previewManufacture,
     createManufacture,
     getAllManufactures,

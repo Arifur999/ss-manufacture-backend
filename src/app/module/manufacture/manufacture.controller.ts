@@ -6,6 +6,19 @@ import { parseListOptions, paginationMeta } from "../../shared/listQuery.js";
 import { sendResponse } from "../../shared/sendResponse.js";
 import { ManufactureService } from "./manufacture.service.js";
 
+const getManufactureSummary = catchAsync(async (req: Request, res: Response) => {
+    const result = await ManufactureService.getManufactureSummary(req.user as IRequestUser, {
+        from: req.query.from,
+        to: req.query.to,
+    });
+    sendResponse(res, {
+        success: true,
+        httpStatus: status.OK,
+        message: "Manufacture summary retrieved successfully",
+        data: result,
+    });
+});
+
 const previewManufacture = catchAsync(async (req: Request, res: Response) => {
     const result = await ManufactureService.previewManufacture(req.body, req.user as IRequestUser);
     sendResponse(res, {
@@ -69,6 +82,7 @@ const deleteManufacture = catchAsync(async (req: Request, res: Response) => {
 });
 
 export const ManufactureController = {
+    getManufactureSummary,
     previewManufacture,
     createManufacture,
     getAllManufactures,

@@ -7,7 +7,7 @@
  *                                  owner-only no matter what is ticked here.
  *   2. Permission (this file)    - narrows WITHIN a role.
  *
- * The mirror of Hatim/src/lib/permissions.ts. Read that file first: it carries
+ * The mirror of ss-manufacture/src/lib/permissions.ts. Read that file first: it carries
  * the reasoning for the menu-shaped vocabulary, the two prefixes, and why there
  * are nine delete ticks rather than fourteen. PERMISSION_FINGERPRINT below is
  * asserted in both repos' tests so the two lists cannot drift apart silently.
@@ -65,6 +65,7 @@ export const PAGE_PERMISSIONS = [
     "page:purchase.pending",
     "page:purchase.receiveLedger",
 
+    "page:manufacture.dashboard",
     "page:manufacture.new",
     "page:manufacture.list",
     "page:manufacture.materials",
@@ -180,7 +181,7 @@ export const fingerprintPermissions = (names: readonly string[]): string => {
 
 /**
  * What the vocabulary hashes to right now. The same literal is asserted in
- * Hatim/src/lib/permissions.test.ts.
+ * ss-manufacture/src/lib/permissions.test.ts.
  *
  * When this fails, check the OTHER repo before editing the number.
  */

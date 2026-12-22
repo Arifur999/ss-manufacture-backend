@@ -7,6 +7,7 @@ import { ProductController } from "./product.controller.js";
 import { bulkUpdatePricesZodSchema, bulkUpsertProductsZodSchema, createProductZodSchema, recordPriceUpdateZodSchema, updateProductZodSchema } from "./product.validation.js";
 import { requirePermission } from "../../middleware/requirePermission.js";
 import { READS } from "../../shared/permissions.js";
+import { limitManufactureProductAccess } from "./product.manufactureAccess.js";
 
 const router = Router();
 
@@ -17,7 +18,7 @@ router.get("/categories", checkAuth(), checkSubscription, ProductController.getP
 router.get("/ids", checkAuth(), checkSubscription, ProductController.getProductIds);
 // Raw Materials creates its materials here, and New Build can add the product
 // it is about to make without leaving the page.
-router.post("/", checkAuth(Role.owner, Role.manager), checkSubscription, requirePermission("page:products.list", "page:manufacture.materials", "page:manufacture.new"), validateRequest(createProductZodSchema), ProductController.createProduct);
+router.post("/", checkAuth(Role.owner, Role.manager), checkSubscription, requirePermission("page:products.list", "page:manufacture.materials", "page:manufacture.new"), validateRequest(createProductZodSchema), limitManufactureProductAccess("create"), ProductController.createProduct);
 router.post("/bulk-upsert", checkAuth(Role.owner, Role.manager), checkSubscription, requirePermission("page:products.list"), validateRequest(bulkUpsertProductsZodSchema), ProductController.bulkUpsertProducts);
 // Price-only bulk update. Separate from bulk-upsert because that one creates
 // products it cannot find; this one never does.
@@ -25,10 +26,10 @@ router.post("/bulk-update-prices", checkAuth(Role.owner, Role.manager), checkSub
 // History of price-update runs, one row each.
 router.get("/price-updates", checkAuth(), checkSubscription, requirePermission(...READS.priceUpdates), ProductController.getPriceUpdates);
 router.post("/price-updates", checkAuth(Role.owner, Role.manager), checkSubscription, requirePermission("page:products.update-price"), validateRequest(recordPriceUpdateZodSchema), ProductController.recordPriceUpdate);
-router.patch("/:id", checkAuth(Role.owner, Role.manager), checkSubscription, requirePermission("page:products.list", "page:manufacture.materials"), validateRequest(updateProductZodSchema), ProductController.updateProduct);
+router.patch("/:id", checkAuth(Role.owner, Role.manager), checkSubscription, requirePermission("page:products.list", "page:manufacture.materials"), validateRequest(updateProductZodSchema), limitManufactureProductAccess("update"), ProductController.updateProduct);
 // How many sale and purchase lines use a product, asked before a delete. Gated
 // like the delete it precedes; read-only, and new - nothing else changes.
-router.get("/:id/usage", checkAuth(Role.owner, Role.manager), checkSubscription, requirePermission("act:products.delete", "act:manufacture.delete"), ProductController.getProductUsage);
-router.delete("/:id", checkAuth(Role.owner, Role.manager), checkSubscription, requirePermission("act:products.delete", "act:manufacture.delete"), ProductController.deleteProduct);
+router.get("/:id/usage", checkAuth(Role.owner, Role.manager), checkSubscription, requirePermission("act:products.delete", "act:manufacture.delete"), limitManufactureProductAccess("usage"), ProductController.getProductUsage);
+router.delete("/:id", checkAuth(Role.owner, Role.manager), checkSubscription, requirePermission("act:products.delete", "act:manufacture.delete"), limitManufactureProductAccess("delete"), ProductController.deleteProduct);
 
 export const ProductRoutes = router;

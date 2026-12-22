@@ -170,6 +170,10 @@ const deleteOwner = async (ownerId: string, admin: IRequestUser) => {
     // not rewrite last quarter's revenue - and the Reports page tells operators
     // so. Do not "tidy" those rows into this transaction.
     await prisma.$transaction([
+        // Builds first: they point at products with onDelete Restrict, so the
+        // product delete below would fail while any build is left. Their
+        // materials, cost layers and charges cascade with them.
+        prisma.manufactureEntry.deleteMany({ where: { owner_id: ownerId } }),
         prisma.saleItemCostLayer.deleteMany({ where: { owner_id: ownerId } }),
         prisma.inventoryBatch.deleteMany({ where: { owner_id: ownerId } }),
         prisma.inventoryHistory.deleteMany({ where: { owner_id: ownerId } }),
@@ -255,6 +259,10 @@ const resetOwnerData = async (ownerId: string, password: string, admin: IRequest
     }
 
     await prisma.$transaction([
+        // Builds first: they point at products with onDelete Restrict, so the
+        // product delete below would fail while any build is left. Their
+        // materials, cost layers and charges cascade with them.
+        prisma.manufactureEntry.deleteMany({ where: { owner_id: ownerId } }),
         prisma.saleItemCostLayer.deleteMany({ where: { owner_id: ownerId } }),
         prisma.inventoryBatch.deleteMany({ where: { owner_id: ownerId } }),
         prisma.inventoryHistory.deleteMany({ where: { owner_id: ownerId } }),

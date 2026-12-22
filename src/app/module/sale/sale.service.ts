@@ -97,6 +97,19 @@ const insertSaleItems = async (
         if (owned !== productIds.length) {
             throw new AppError(status.NOT_FOUND, "Product not found");
         }
+        // Raw materials are spent by builds, not sold: the website's sale
+        // picker leaves them out, and this keeps any other client to the same
+        // rule. To sell one, make it a finished product first.
+        const raw = await tx.product.findMany({
+            where: { id: { in: productIds }, owner_id: user.ownerId, item_type: "raw_material" },
+            select: { name: true },
+        });
+        if (raw.length > 0) {
+            throw new AppError(
+                status.BAD_REQUEST,
+                `${raw.map((product) => product.name).join(", ")} is a raw material and cannot be sold - it is used in builds`
+            );
+        }
     }
 
     for (const item of items) {

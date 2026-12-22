@@ -81,7 +81,7 @@ describe("the canonical list", () => {
     /**
      * The lockstep check.
      *
-     * The same literal is asserted in Hatim/src/lib/permissions.test.ts. The two
+     * The same literal is asserted in ss-manufacture/src/lib/permissions.test.ts. The two
      * files live in separate repos with separate CI so nothing can compare them
      * at build time - this can. When it fails, look at the OTHER repo before you
      * edit the number.
@@ -90,10 +90,10 @@ describe("the canonical list", () => {
      * repo's transitional business and the frontend has never heard of it.
      */
     it("hashes to the value the frontend also asserts", () => {
-        assert.equal(PERMISSION_FINGERPRINT, "63-a10a6dfe");
-        assert.equal(PAGE_PERMISSIONS.length, 53);
+        assert.equal(PERMISSION_FINGERPRINT, "64-48ab0e7e");
+        assert.equal(PAGE_PERMISSIONS.length, 54);
         assert.equal(DELETE_PERMISSIONS.length, 10);
-        assert.equal(PERMISSIONS.length, 63);
+        assert.equal(PERMISSIONS.length, 64);
     });
 
     it("gives every delete tick a page in its own group", () => {

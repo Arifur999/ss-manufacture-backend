@@ -17,7 +17,8 @@
  * is the order that respects the foreign keys.
  *
  * Optional:
- *   SEED_API=https://furnify.softech.agency/api/v1   (default)
+ *   SEED_API=http://localhost:5000/api/v1          (default; this script was copied from
+ *                                                    the original, whose default was its live site)
  *   SEED_SCALE=1                                     (0.25 for a quick run)
  */
 
@@ -28,7 +29,7 @@ import { fileURLToPath } from 'node:url'
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ID_FILE = path.join(HERE, 'seed-demo-ids.json')
 
-const API = process.env.SEED_API || 'https://furnify.softech.agency/api/v1'
+const API = process.env.SEED_API || 'http://localhost:5000/api/v1'
 const TOKEN = process.env.SEED_TOKEN || ''
 const WIPE = process.argv.includes('--wipe')
 // A rehearsal: seed a couple of days' worth, report it, then remove it again.
