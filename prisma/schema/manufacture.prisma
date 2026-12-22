@@ -1,0 +1,115 @@
+// Manufacture: a finished product built from raw materials.
+//
+// Shaped like Damage, because it moves stock the same way: each raw material
+// is drawn off its oldest batches first, and the batches it came from are
+// recorded so a delete can put it back exactly where it was. The difference is
+// the other half - the build ends with a new batch of the finished product,
+// priced at what the materials and the work actually cost.
+
+/// One build: N units of a finished product made from raw materials.
+model ManufactureEntry {
+  id                   String   @id @default(uuid())
+  owner_id             String
+  doc_no               String
+  date                 DateTime @default(now()) @db.Date
+  /// The finished product. Denormalised name beside it, as Damage does, so the
+  /// paperwork reads the same if the product is renamed later.
+  product_id           String
+  product_code         String   @default("")
+  product_name         String
+  output_qty           Int      @default(1)
+  /// Sum of the raw materials at what they actually cost (FIFO), not list DP.
+  material_cost        Decimal  @default(0) @db.Decimal(15, 2)
+  /// Labour, transport and anything else paid to make it. Part of the cost of
+  /// the goods, never an expense - booking it as both would count it twice.
+  extra_cost           Decimal  @default(0) @db.Decimal(15, 2)
+  total_cost           Decimal  @default(0) @db.Decimal(15, 2)
+  /// total_cost / output_qty - the dp_price of the batch this build created.
+  unit_cost            Decimal  @default(0) @db.Decimal(15, 2)
+  /// Markup on unit_cost the owner asked for.
+  profit_pct           Decimal  @default(0) @db.Decimal(7, 2)
+  /// Per unit, after the markup - the mrp_price of the batch.
+  selling_price        Decimal  @default(0) @db.Decimal(15, 2)
+  /// Whether the product's own DP/MRP were set to this build's figures.
+  update_product_price Boolean  @default(true)
+  /// The stock this build added. Null only if that batch was removed by hand.
+  inventory_batch_id   String?  @unique
+  notes                String   @default("")
+  created_by           String?
+  created_at           DateTime @default(now())
+  updated_at           DateTime @updatedAt
+
+  product         Product               @relation(fields: [product_id], references: [id], onDelete: Restrict)
+  inventory_batch InventoryBatch?       @relation(fields: [inventory_batch_id], references: [id], onDelete: SetNull)
+  materials       ManufactureMaterial[]
+  charges         ManufactureCharge[]
+
+  @@unique([owner_id, doc_no])
+  @@index([owner_id])
+  @@index([owner_id, date(sort: Desc)])
+  @@index([product_id])
+  @@map("manufacture_entries")
+}
+
+/// One raw material used by a build.
+model ManufactureMaterial {
+  id           String   @id @default(uuid())
+  owner_id     String
+  entry_id     String
+  product_id   String
+  product_code String   @default("")
+  product_name String
+  category     String   @default("")
+  unit         String   @default("")
+  qty          Int      @default(1)
+  /// What the stock that left actually cost, drawn FIFO from inventory_batches.
+  unit_cost    Decimal  @default(0) @db.Decimal(15, 2)
+  total_cost   Decimal  @default(0) @db.Decimal(15, 2)
+  created_at   DateTime @default(now())
+
+  entry       ManufactureEntry       @relation(fields: [entry_id], references: [id], onDelete: Cascade)
+  product     Product                @relation(fields: [product_id], references: [id], onDelete: Restrict)
+  cost_layers ManufactureCostLayer[]
+
+  @@index([owner_id])
+  @@index([entry_id])
+  @@index([product_id])
+  @@map("manufacture_materials")
+}
+
+/// Which batch a raw material came off, and how many. What lets a deleted
+/// build give the stock back to the same batches rather than as a new one.
+model ManufactureCostLayer {
+  id                 String   @id @default(uuid())
+  owner_id           String
+  material_id        String
+  inventory_batch_id String?
+  qty                Int      @default(0)
+  dp_price           Decimal  @default(0) @db.Decimal(15, 2)
+  cost_amount        Decimal  @default(0) @db.Decimal(15, 2)
+  created_at         DateTime @default(now())
+
+  material        ManufactureMaterial @relation(fields: [material_id], references: [id], onDelete: Cascade)
+  inventory_batch InventoryBatch?     @relation(fields: [inventory_batch_id], references: [id], onDelete: SetNull)
+
+  @@index([owner_id])
+  @@index([material_id])
+  @@index([inventory_batch_id])
+  @@map("manufacture_cost_layers")
+}
+
+/// Labour (mistri), transport, or any other cost of making the product.
+model ManufactureCharge {
+  id         String   @id @default(uuid())
+  owner_id   String
+  entry_id   String
+  label      String
+  amount     Decimal  @default(0) @db.Decimal(15, 2)
+  created_at DateTime @default(now())
+
+  entry ManufactureEntry @relation(fields: [entry_id], references: [id], onDelete: Cascade)
+
+  @@index([owner_id])
+  @@index([entry_id])
+  @@map("manufacture_charges")
+}

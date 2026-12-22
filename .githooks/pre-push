@@ -1,0 +1,35 @@
+#!/bin/sh
+# Runs the checks CI runs, before the push leaves this computer.
+#
+# CI only deploys when lint, the type check and the tests are all green, and a
+# red run is silent: the push succeeds, GitHub shows a small red cross, and the
+# live site stays on the old version. In November 2026 a fix for new owners
+# being locked out sat undeployed for two days behind two unused imports while
+# sign-ups kept arriving and leaving.
+#
+# So the same three checks run here first, and a push that CI would refuse is
+# refused on the spot, with the reason on screen.
+#
+# Enable once per clone:   git config core.hooksPath .githooks
+# Skip in an emergency:    git push --no-verify   (CI will still refuse it)
+
+set -e
+
+echo "pre-push: lint..."
+npx eslint . --ext .ts
+
+echo "pre-push: type check..."
+npx tsc --noEmit
+
+echo "pre-push: tests..."
+log="$(mktemp)"
+if ! npm test > "$log" 2>&1; then
+    tail -n 60 "$log"
+    rm -f "$log"
+    echo ""
+    echo "pre-push: tests failed - nothing was pushed."
+    exit 1
+fi
+rm -f "$log"
+
+echo "pre-push: all green. After the push, confirm the deploy: npm run deploy:status"
