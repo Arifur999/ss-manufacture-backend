@@ -86,57 +86,15 @@ jobs:
       # re-running it blind after an unknown failure could recreate them while the
       # first attempt is still mid-flight. A red deploy here means read the log.
       - name: Pull and restart the stack
+        # The deploy key is locked on the server (deploy/ci-gate/gate.sh): it
+        # can run this one word and upload the website, nothing else - the
+        # server also runs Furnify and five other live sites. What
+        # "deploy-backend" does is deploy/ci-gate/deploy-backend.sh, installed
+        # by root; edit it there and re-run deploy/ci-gate/install.sh.
         run: |
           ssh -i ~/.ssh/id_ed25519 -o ConnectTimeout=20 -p "${{ secrets.VPS_SSH_PORT || 22 }}" \
-            "${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}" \
-            'set -e
-             cd ${{ secrets.VPS_APP_DIR }}/ss-manufacture-backend
-             git fetch --all
-             git reset --hard origin/main
-             docker compose up -d --build
-             # nginx.conf is bind-mounted as a single file, which Docker binds
-             # by inode. git reset replaces the file rather than editing it, so
-             # the running container keeps reading the old one and a config
-             # change appears to deploy while doing nothing at all. Recreating
-             # the container is what re-resolves the mount.
-             #
-             # The check has to run BEFORE that recreate, and in a throwaway
-             # container: `exec nginx -t` in the running one would only re-read
-             # the old inode, and checking after the recreate means a broken
-             # config takes the site down first and fails the deploy second.
-             # `run --rm --no-deps` starts a fresh container, so it picks up the
-             # new file. set -e aborts here on failure, leaving the live one
-             # untouched.
-             #
-             # This is OUR nginx (mfg-web), inside our own stack. The server is
-             # shared: the public front door is Furnify's nginx container, and
-             # nothing here may restart, recreate or edit it - our block there is
-             # kept by mfg-vhost.timer (deploy/shared-proxy/).
-             docker compose run --rm --no-deps mfg-web nginx -t
-             docker compose up -d --force-recreate --no-deps mfg-web
-             # Only images this stack built: the other projects on the box own
-             # theirs.
-             docker image prune -f --filter "label=com.docker.compose.project=hatim_manufacture"
-             # The nightly backup and the weekly certificate renewal, installed
-             # from the repo rather than left to somebody typing them in.
-             #
-             # scripts/install-backup-cron.sh has existed for a while and nothing
-             # invoked it, so the schedule was in place only if a human had
-             # remembered - and nothing anywhere would have said if they had not.
-             # The script replaces its own crontab entries rather than adding a
-             # second copy, so running it on every deploy is a no-op once it is
-             # in. `|| true` because a missing crontab binary should not fail an
-             # otherwise good deploy; the check below reports it either way.
-             bash scripts/install-backup-cron.sh >/dev/null 2>&1 || true
-             if crontab -l 2>/dev/null | grep -q "hatim_manufacture-managed-by:backup-cron"; then
-               echo "backup + cert-renewal cron: installed"
-             else
-               echo "WARNING: backup cron is NOT installed - run scripts/install-backup-cron.sh on the server"
-             fi'
+            "${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}" deploy-backend
 
-      # Asked over the public address, the same way a customer reaches it, so
-      # DNS, the certificate, nginx and the container all have to be working
-      # for this to pass. (Not localhost: port 80 there only redirects now.)
       - name: Verify the API answers
         run: |
           for i in $(seq 1 12); do

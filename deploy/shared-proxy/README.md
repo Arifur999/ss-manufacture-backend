@@ -43,3 +43,16 @@ checkout.
     systemctl list-timers mfg-vhost.timer
     journalctl -u mfg-vhost.service -n 20      # silent unless it changed something
     bash /usr/local/lib/hatim_manufacture/shared-proxy/ensure-site.sh   # verbose
+
+## The deploy key (deploy/ci-gate/)
+
+GitHub Actions logs in as `deploy`, who is in the docker group - unrestricted,
+that key could stop every site on the box. So it is authorised with
+`restrict,command="/usr/local/lib/hatim_manufacture/ci-gate/gate.sh"`, and the
+gate allows exactly two things: `deploy-backend` (the fixed script
+`deploy-backend.sh`: our folder, our compose project) and the website upload
+into `/srv/hatim_manufacture/ss-manufacture/dist` (write only). Everything else
+is refused and logged in `/srv/hatim_manufacture/logs/ci-gate.log`.
+
+    bash deploy/ci-gate/install.sh            # as root: refresh the installed scripts
+    bash deploy/ci-gate/install.sh KEY.pub    # ...and (re)authorise the key
